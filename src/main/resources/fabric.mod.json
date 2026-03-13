@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "oldf3screen",
+  "version": "${version}",
+  "name": "OldF3Screen",
+  "description": "Made by Mobilelize",
+  "authors": [],
+  "contact": {},
+  "license": "All-Rights-Reserved",
+  "icon": "assets/oldf3screen/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "net.mobilelize.oldf3screen.client.Oldf3screenClient"
+    ],
+    "main": [
+      "net.mobilelize.oldf3screen.Oldf3screen"
+    ]
+  },
+  "mixins": [
+    "oldf3screen.mixins.json",
+    {
+      "config": "oldf3screen.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": ">=${minecraft_version}"
+  }
+}
