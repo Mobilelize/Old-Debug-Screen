@@ -61,6 +61,9 @@ import java.util.stream.Stream;
  * Contains the full classic F3 debug text generation logic.
  * All Minecraft data access goes through {@link DebugHudContext}.
  * Static helper methods mirror the private methods that were in the old DebugHud.
+ *
+ * MC API wrappers are grouped at the bottom. If Mojang renames or restructures
+ * any of these, only the wrapper needs updating.
  */
 @Environment(EnvType.CLIENT)
 public final class OldDebugHudProvider {
@@ -84,9 +87,14 @@ public final class OldDebugHudProvider {
         MinecraftClient client = ctx.client();
         IntegratedServer integratedServer = client.getServer();
         ClientPlayNetworkHandler networkHandler = client.getNetworkHandler();
-        ClientConnection connection = networkHandler.getConnection();
-        float packetsSent     = connection.getAveragePacketsSent();
-        float packetsReceived = connection.getAveragePacketsReceived();
+
+        float packetsSent     = 0f;
+        float packetsReceived = 0f;
+        if (networkHandler != null) {
+            ClientConnection connection = networkHandler.getConnection();
+            packetsSent     = getAveragePacketsSent(connection);
+            packetsReceived = getAveragePacketsReceived(connection);
+        }
 
         TickManager tickManager = getWorld(client).getTickManager();
         String tickState;
@@ -103,14 +111,15 @@ public final class OldDebugHudProvider {
             ServerTickManager stm = integratedServer.getTickManager();
             boolean sprinting = stm.isSprinting();
             if (sprinting) tickState = " (sprinting)";
-            String mspt = sprinting ? "-" : String.format(Locale.ROOT, "%.1f", tickManager.getMillisPerTick());
+            String mspt = sprinting ? "-" : String.format(Locale.ROOT, "%.1f", getMillisPerTick(tickManager));
             serverLine = String.format(Locale.ROOT,
                     "Integrated server @ %.1f/%s ms%s, %.0f tx, %.0f rx",
-                    integratedServer.getAverageTickTime(), mspt, tickState, packetsSent, packetsReceived);
+                    getServerAvgTickTime(integratedServer), mspt, tickState, packetsSent, packetsReceived);
         } else {
+            String brand = networkHandler != null ? getNetworkBrand(networkHandler) : "N/A";
             serverLine = String.format(Locale.ROOT,
                     "\"%s\" server%s, %.0f tx, %.0f rx",
-                    networkHandler.getBrand(), tickState, packetsSent, packetsReceived);
+                    brand, tickState, packetsSent, packetsReceived);
         }
 
         BlockPos blockPos = client.getCameraEntity().getBlockPos();
@@ -122,9 +131,9 @@ public final class OldDebugHudProvider {
                             + " (" + client.getGameVersion() + "/" + ClientBrandRetriever.getClientModName() + ")",
                     buildFpsString(client),
                     serverLine,
-                    client.worldRenderer.getChunksDebugString(),
-                    client.worldRenderer.getEntitiesDebugString(),
-                    "P: " + client.particleManager.getDebugString() + ". T: " + client.world.getRegularEntityCount(),
+                    getChunksDebugString(client),
+                    getEntitiesDebugString(client),
+                    "P: " + getParticleDebugString(client) + ". T: " + client.world.getRegularEntityCount(),
                     client.world.asString(),
                     "",
                     String.format(Locale.ROOT, "Chunk-relative: %d %d %d",
@@ -153,9 +162,9 @@ public final class OldDebugHudProvider {
                         + ("release".equalsIgnoreCase(client.getVersionType()) ? "" : "/" + client.getVersionType()) + ")",
                 buildFpsString(client),
                 serverLine,
-                client.worldRenderer.getChunksDebugString(),
-                client.worldRenderer.getEntitiesDebugString(),
-                "P: " + client.particleManager.getDebugString() + ". T: " + client.world.getRegularEntityCount(),
+                getChunksDebugString(client),
+                getEntitiesDebugString(client),
+                "P: " + getParticleDebugString(client) + ". T: " + client.world.getRegularEntityCount(),
                 client.world.asString()
         );
 
@@ -253,12 +262,12 @@ public final class OldDebugHudProvider {
             }
         }
 
-        Identifier postId = client.gameRenderer.getPostProcessorId();
+        Identifier postId = getPostProcessorId(client);
         if (postId != null) list.add("Post: " + postId);
 
-        list.add(client.getSoundManager().getDebugString()
+        list.add(getSoundDebugString(client)
                 + String.format(Locale.ROOT, " (Mood %d%%)",
-                        Math.round(client.player.getMoodPercentage() * 100.0F)));
+                        Math.round(getMoodPercentage(client) * 100.0F)));
 
         return list;
     }
@@ -285,14 +294,14 @@ public final class OldDebugHudProvider {
                 String.format(Locale.ROOT, "Allocated: %2d%% %03dMB",
                         totalMem * 100L / maxMem, toMiB(totalMem)),
                 "",
-                String.format(Locale.ROOT, "CPU: %s", GLX._getCpuInfo()),
+                String.format(Locale.ROOT, "CPU: %s", getCpuInfo()),
                 "",
                 String.format(Locale.ROOT, "Display: %dx%d (%s)",
                         client.getWindow().getFramebufferWidth(),
                         client.getWindow().getFramebufferHeight(),
-                        gpu.getVendor()),
-                gpu.getRenderer(),
-                String.format(Locale.ROOT, "%s %s", gpu.getBackendName(), gpu.getVersion())
+                        getGpuVendor(gpu)),
+                getGpuRenderer(gpu),
+                String.format(Locale.ROOT, "%s %s", getGpuBackend(gpu), getGpuVersion(gpu))
         );
 
         if (client.hasReducedDebugInfo()) return list;
@@ -351,11 +360,11 @@ public final class OldDebugHudProvider {
     }
 
     private static String buildFpsString(MinecraftClient client) {
-        int fps = client.getCurrentFps();
-        int maxFps = client.options.getMaxFps().getValue();
-        boolean vsync = client.options.getEnableVsync().getValue();
-        String graphics = client.options.getGraphicsMode().getValue().toString();
-        int biomeBlend = client.options.getBiomeBlendRadius().getValue();
+        int fps       = getFps(client);
+        int maxFps    = getMaxFps(client);
+        boolean vsync = isVsync(client);
+        String graphics     = getGraphicsMode(client);
+        int biomeBlend      = getBiomeBlendRadius(client);
 
         StringBuilder sb = new StringBuilder();
         sb.append(fps).append(" fps");
@@ -384,5 +393,98 @@ public final class OldDebugHudProvider {
 
     private static long toMiB(long bytes) {
         return bytes / 1024L / 1024L;
+    }
+
+    // =========================================================================
+    // MC API wrappers — update here if Mojang renames/restructures these
+    // =========================================================================
+
+    // -- FPS / render options -------------------------------------------------
+    private static int getFps(MinecraftClient client) {
+        return client.getCurrentFps();
+    }
+
+    private static int getMaxFps(MinecraftClient client) {
+        return client.options.getMaxFps().getValue();
+    }
+
+    private static boolean isVsync(MinecraftClient client) {
+        return client.options.getEnableVsync().getValue();
+    }
+
+    private static String getGraphicsMode(MinecraftClient client) {
+        return client.options.getGraphicsMode().getValue().toString();
+    }
+
+    private static int getBiomeBlendRadius(MinecraftClient client) {
+        return client.options.getBiomeBlendRadius().getValue();
+    }
+
+    // -- World renderer / managers --------------------------------------------
+    private static String getChunksDebugString(MinecraftClient client) {
+        return client.worldRenderer.getChunksDebugString();
+    }
+
+    private static String getEntitiesDebugString(MinecraftClient client) {
+        return client.worldRenderer.getEntitiesDebugString();
+    }
+
+    private static String getParticleDebugString(MinecraftClient client) {
+        return client.particleManager.getDebugString();
+    }
+
+    private static String getSoundDebugString(MinecraftClient client) {
+        return client.getSoundManager().getDebugString();
+    }
+
+    private static float getMoodPercentage(MinecraftClient client) {
+        return client.player.getMoodPercentage();
+    }
+
+    @Nullable
+    private static Identifier getPostProcessorId(MinecraftClient client) {
+        return client.gameRenderer.getPostProcessorId();
+    }
+
+    // -- Network / tick timing ------------------------------------------------
+    private static float getAveragePacketsSent(ClientConnection connection) {
+        return connection.getAveragePacketsSent();
+    }
+
+    private static float getAveragePacketsReceived(ClientConnection connection) {
+        return connection.getAveragePacketsReceived();
+    }
+
+    private static String getNetworkBrand(ClientPlayNetworkHandler handler) {
+        return handler.getBrand();
+    }
+
+    private static float getMillisPerTick(TickManager tickManager) {
+        return tickManager.getMillisPerTick();
+    }
+
+    private static float getServerAvgTickTime(IntegratedServer server) {
+        return server.getAverageTickTime();
+    }
+
+    // -- GPU / hardware -------------------------------------------------------
+    private static String getCpuInfo() {
+        return GLX._getCpuInfo();
+    }
+
+    private static String getGpuVendor(GpuDevice gpu) {
+        return gpu.getVendor();
+    }
+
+    private static String getGpuRenderer(GpuDevice gpu) {
+        return gpu.getRenderer();
+    }
+
+    private static String getGpuBackend(GpuDevice gpu) {
+        return gpu.getBackendName();
+    }
+
+    private static String getGpuVersion(GpuDevice gpu) {
+        return gpu.getVersion();
     }
 }

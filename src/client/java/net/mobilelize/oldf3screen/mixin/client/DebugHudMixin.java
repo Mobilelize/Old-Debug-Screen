@@ -66,7 +66,7 @@ public abstract class DebugHudMixin {
         if (client.options.hudHidden && client.currentScreen == null) return;
 
         boolean showF3     = client.debugHudEntryList.isF3Enabled();
-        boolean showCharts = shouldRenderTickCharts() || shouldShowPacketSizeAndPingCharts();
+        boolean showCharts = renderingChartVisible || shouldRenderTickCharts() || shouldShowPacketSizeAndPingCharts();
 
         if (!showF3 && !showCharts) return;
 
