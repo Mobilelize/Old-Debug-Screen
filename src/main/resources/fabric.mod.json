@@ -3,10 +3,10 @@
   "id": "olddebugscreen",
   "version": "${version}",
   "name": "OldDebugScreen",
-  "description": "Made by Mobilelize",
+  "description": "This mod restores the old debug screen that was changed in version 1.21.9.",
   "authors": [],
   "contact": {},
-  "license": "All-Rights-Reserved",
+  "license": "MIT",
   "icon": "assets/olddebugscreen/icon.png",
   "environment": "client",
   "entrypoints": {
