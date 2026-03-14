@@ -224,7 +224,7 @@ public final class OldDebugHudProvider {
                 RegistryEntry<Biome> biome = client.world.getBiome(blockPos);
                 list.add("Biome: " + getBiomeString(biome));
                 if (serverChunk != null) {
-                    float moonSize = world instanceof ServerWorld sw2 ? sw2.getMoonSize(blockPos) : 0.0f;
+                    float moonSize = world.getMoonSize();
                     long inhabitedTime = serverChunk.getInhabitedTime();
                     LocalDifficulty ld = new LocalDifficulty(
                             world.getDifficulty(), world.getTimeOfDay(), inhabitedTime, moonSize);
@@ -413,7 +413,7 @@ public final class OldDebugHudProvider {
     }
 
     private static String getGraphicsMode(MinecraftClient client) {
-        return client.options.getPreset().getValue().toString();
+        return client.options.getGraphicsMode().getValue().toString();
     }
 
     private static int getBiomeBlendRadius(MinecraftClient client) {
