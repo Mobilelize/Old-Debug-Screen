@@ -14,7 +14,7 @@ loom {
     splitEnvironmentSourceSets()
 
     mods {
-        "oldf3screen" {
+        "olddebugscreen" {
             sourceSet sourceSets.main
             sourceSet sourceSets.client
         }
