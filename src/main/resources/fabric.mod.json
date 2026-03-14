@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "id": "oldf3screen",
+  "id": "olddebugscreen",
   "version": "${version}",
-  "name": "OldF3Screen",
-  "description": "Made by Mobilelize",
+  "name": "OldDebugScreen",
+  "description": "This mod restores the old debug screen that was changed in version 1.21.9.",
   "authors": [],
   "contact": {},
-  "license": "All-Rights-Reserved",
-  "icon": "assets/oldf3screen/icon.png",
+  "license": "MIT",
+  "icon": "assets/olddebugscreen/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": [
@@ -18,9 +18,9 @@
     ]
   },
   "mixins": [
-    "oldf3screen.mixins.json",
+    "olddebugscreen.mixins.json",
     {
-      "config": "oldf3screen.client.mixins.json",
+      "config": "olddebugscreen.client.mixins.json",
       "environment": "client"
     }
   ],
