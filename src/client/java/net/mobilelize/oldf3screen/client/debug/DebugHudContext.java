@@ -1,9 +1,6 @@
 package net.mobilelize.oldf3screen.client.debug;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -14,7 +11,7 @@ import org.jetbrains.annotations.Nullable;
  * allocationRate is 0 for the left-text context where it is unused.
  */
 public record DebugHudContext(
-        MinecraftClient client,
+        Minecraft client,
         HitResult blockHit,
         HitResult fluidHit,
         @Nullable ChunkPos chunkPos,

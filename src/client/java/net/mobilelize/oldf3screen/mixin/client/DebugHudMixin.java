@@ -1,22 +1,7 @@
 package net.mobilelize.oldf3screen.mixin.client;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.hud.DebugHud;
-import net.minecraft.client.gui.hud.debug.chart.PacketSizeChart;
-import net.minecraft.client.gui.hud.debug.chart.PieChart;
-import net.minecraft.client.gui.hud.debug.chart.PingChart;
-import net.minecraft.client.gui.hud.debug.chart.RenderingChart;
-import net.minecraft.client.gui.hud.debug.chart.TickChart;
-import net.minecraft.entity.Entity;
-import net.minecraft.server.integrated.IntegratedServer;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.profiler.MultiValueDebugSampleLogImpl;
-import net.minecraft.world.chunk.ChunkStatus;
-import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.ChunkPos;
 import net.mobilelize.oldf3screen.client.debug.AllocationRateCalculator;
 import net.mobilelize.oldf3screen.client.debug.DebugHudContext;
 import net.mobilelize.oldf3screen.client.debug.OldDebugHudProvider;
@@ -32,10 +17,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 import java.util.Objects;
 
-@Mixin(DebugHud.class)
+@Mixin(Debug.class)
 public abstract class DebugHudMixin {
 
-    @Shadow @Final private MinecraftClient client;
+    @Shadow @Final private Minecraft client;
 
     @Shadow @Nullable private ChunkPos pos;
     @Shadow public abstract void resetChunk();
