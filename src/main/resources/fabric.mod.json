@@ -4,7 +4,7 @@
   "version": "${version}",
   "name": "OldDebugScreen",
   "description": "This mod restores the old debug screen that was changed in version 1.21.9.",
-  "authors": [],
+  "authors": ["Articuling", "Mobilelize"],
   "contact": {},
   "license": "MIT",
   "icon": "assets/olddebugscreen/icon.png",
@@ -26,7 +26,6 @@
   ],
   "depends": {
     "fabricloader": ">=${loader_version}",
-    "fabric-api": "*",
-    "minecraft": ">=${minecraft_version}"
+    "minecraft": "${minecraft_version}"
   }
 }

@@ -1,22 +1,19 @@
 package net.mobilelize.oldf3screen.mixin.client;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.hud.DebugHud;
-import net.minecraft.client.gui.hud.debug.chart.PacketSizeChart;
-import net.minecraft.client.gui.hud.debug.chart.PieChart;
-import net.minecraft.client.gui.hud.debug.chart.PingChart;
-import net.minecraft.client.gui.hud.debug.chart.RenderingChart;
-import net.minecraft.client.gui.hud.debug.chart.TickChart;
-import net.minecraft.entity.Entity;
-import net.minecraft.server.integrated.IntegratedServer;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.profiler.MultiValueDebugSampleLogImpl;
-import net.minecraft.world.chunk.ChunkStatus;
-import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.DebugScreenOverlay;
+import net.minecraft.client.gui.components.debugchart.BandwidthDebugChart;
+import net.minecraft.client.gui.components.debugchart.FpsDebugChart;
+import net.minecraft.client.gui.components.debugchart.PingDebugChart;
+import net.minecraft.client.gui.components.debugchart.ProfilerPieChart;
+import net.minecraft.client.gui.components.debugchart.TpsDebugChart;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.HitResult;
 import net.mobilelize.oldf3screen.client.debug.AllocationRateCalculator;
 import net.mobilelize.oldf3screen.client.debug.DebugHudContext;
 import net.mobilelize.oldf3screen.client.debug.OldDebugHudProvider;
@@ -32,138 +29,145 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 import java.util.Objects;
 
-@Mixin(DebugHud.class)
+@Mixin(value = DebugScreenOverlay.class, remap = false)
 public abstract class DebugHudMixin {
 
-    @Shadow @Final private MinecraftClient client;
+    @Shadow @Final private Minecraft minecraft;
+    @Shadow @Final private Font font;
+    @Shadow private ChunkPos lastPos;
+    @Shadow private LevelChunk clientChunk;
+    @Shadow private boolean renderProfilerChart;
+    @Shadow private boolean renderFpsCharts;
+    @Shadow private boolean renderNetworkCharts;
+    @Shadow @Final private FpsDebugChart fpsChart;
+    @Shadow @Final private TpsDebugChart tpsChart;
+    @Shadow @Final private PingDebugChart pingChart;
+    @Shadow @Final private BandwidthDebugChart bandwidthChart;
+    @Shadow @Final private ProfilerPieChart profilerPieChart;
 
-    @Shadow @Nullable private ChunkPos pos;
-    @Shadow public abstract void resetChunk();
-
-    @Shadow private boolean renderingChartVisible;
-    @Shadow private boolean renderingAndTickChartsVisible;
-    @Shadow private boolean packetSizeAndPingChartsVisible;
-
-    @Shadow @Final private RenderingChart renderingChart;
-    @Shadow @Final private TickChart tickChart;
-    @Shadow @Final private PingChart pingChart;
-    @Shadow @Final private PacketSizeChart packetSizeChart;
-    @Shadow @Final private PieChart pieChart;
-    @Shadow @Final private MultiValueDebugSampleLogImpl tickNanosLog;
-
-    @Shadow public abstract boolean shouldRenderTickCharts();
-    @Shadow public abstract boolean shouldShowPacketSizeAndPingCharts();
-    @Shadow protected abstract void drawText(DrawContext context, List<String> lines, boolean left);
+    @Shadow public abstract void clearChunkCache();
 
     @Unique
     private final AllocationRateCalculator oldf3screen$allocCalc = new AllocationRateCalculator();
 
-    @Inject(method = "render", at = @At("HEAD"), cancellable = true)
-    private void oldf3screen$render(DrawContext context, CallbackInfo ci) {
-        ci.cancel();
+    @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true, remap = false)
+    private void oldf3screen$extractRenderState(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        if (!minecraft.isGameLoadFinished()) return;
+        if (minecraft.gui.hud.isHidden() && minecraft.gui.screen() == null) return;
 
-        if (!client.isFinishedLoading()) return;
-        if (client.options.hudHidden && client.currentScreen == null) return;
-
-        boolean showF3     = client.debugHudEntryList.isF3Enabled();
-        boolean showCharts = renderingChartVisible || shouldRenderTickCharts() || shouldShowPacketSizeAndPingCharts();
+        boolean showF3 = minecraft.debugEntries.isOverlayVisible();
+        boolean showCharts = renderProfilerChart || renderFpsCharts || renderNetworkCharts;
 
         if (!showF3 && !showCharts) return;
 
-        if (showF3 && client.getCameraEntity() != null && client.world != null) {
-            oldf3screen$renderDebugText(context);
+        ci.cancel();
+        graphics.nextStratum();
+
+        if (showF3 && minecraft.getCameraEntity() != null && minecraft.level != null) {
+            oldf3screen$extractDebugText(graphics);
         }
 
         if (showCharts) {
-            context.createNewRootLayer();
-            oldf3screen$renderCharts(context);
+            graphics.nextStratum();
+            oldf3screen$extractCharts(graphics);
         }
     }
 
     @Unique
-    private void oldf3screen$renderDebugText(DrawContext context) {
-        Entity entity = client.getCameraEntity();
-
-        if (!client.hasReducedDebugInfo()) {
-            BlockPos blockPos = entity.getBlockPos();
-            ChunkPos chunkPos = new ChunkPos(blockPos);
-            if (!Objects.equals(this.pos, chunkPos)) {
-                this.pos = chunkPos;
-                resetChunk();
-            }
+    private void oldf3screen$extractDebugText(GuiGraphicsExtractor graphics) {
+        Entity entity = minecraft.getCameraEntity();
+        BlockPos blockPos = entity.blockPosition();
+        ChunkPos chunkPos = ChunkPos.containing(blockPos);
+        if (!Objects.equals(lastPos, chunkPos)) {
+            lastPos = chunkPos;
+            clearChunkCache();
         }
 
-        HitResult blockHit = entity.raycast(20.0, 0.0F, false);
-        HitResult fluidHit = entity.raycast(20.0, 0.0F, true);
+        HitResult blockHit = entity.pick(20.0, 0.0F, false);
+        HitResult fluidHit = entity.pick(20.0, 0.0F, true);
 
         long totalMem = Runtime.getRuntime().totalMemory();
-        long freeMem  = Runtime.getRuntime().freeMemory();
+        long freeMem = Runtime.getRuntime().freeMemory();
         long allocRate = oldf3screen$allocCalc.get(totalMem - freeMem);
 
-        WorldChunk clientChunk = null;
-        WorldChunk serverChunk = null;
-        if (!client.hasReducedDebugInfo() && this.pos != null) {
-            clientChunk = client.world.getChunk(this.pos.x, this.pos.z);
-            IntegratedServer server = client.getServer();
-            if (server != null) {
-                ServerWorld sw = server.getWorld(client.world.getRegistryKey());
-                if (sw != null) {
-                    net.minecraft.world.chunk.Chunk c = sw.getChunk(this.pos.x, this.pos.z, ChunkStatus.FULL, false);
-                    if (c instanceof WorldChunk wc) serverChunk = wc;
-                }
-            }
-        }
-
+        LevelChunk currentClientChunk = oldf3screen$getClientChunk(chunkPos);
         DebugHudContext ctx = new DebugHudContext(
-                client, blockHit, fluidHit,
-                this.pos,
-                clientChunk,
-                serverChunk,
-                allocRate);
+                minecraft, blockHit, fluidHit, chunkPos, currentClientChunk, null, allocRate);
 
-        List<String> leftText  = OldDebugHudProvider.getLeftText(ctx);
+        List<String> leftText = OldDebugHudProvider.getLeftText(ctx);
         List<String> rightText = OldDebugHudProvider.getRightText(ctx);
 
         leftText.add("");
-        boolean hasServer = client.getServer() != null;
-        leftText.add("Debug charts: [F3+1] Profiler " + (renderingChartVisible ? "visible" : "hidden")
+        boolean hasServer = minecraft.getSingleplayerServer() != null;
+        leftText.add("Debug charts: [F3+1] Profiler " + (renderProfilerChart ? "visible" : "hidden")
                 + "; [F3+2] " + (hasServer ? "FPS + TPS " : "FPS ")
-                + (renderingAndTickChartsVisible ? "visible" : "hidden")
-                + "; [F3+3] " + (!client.isInSingleplayer() ? "Bandwidth + Ping" : "Ping")
-                + (packetSizeAndPingChartsVisible ? " visible" : " hidden"));
+                + (renderFpsCharts ? "visible" : "hidden")
+                + "; [F3+3] " + (!minecraft.isLocalServer() ? "Bandwidth + Ping" : "Ping")
+                + (renderNetworkCharts ? " visible" : " hidden"));
         leftText.add("For help: press F3 + Q");
 
-        drawText(context, leftText,  true);
-        drawText(context, rightText, false);
+        oldf3screen$drawText(graphics, leftText, true);
+        oldf3screen$drawText(graphics, rightText, false);
     }
 
+    @Nullable
+    @Unique
+    private LevelChunk oldf3screen$getClientChunk(ChunkPos chunkPos) {
+        if (minecraft.level == null) return null;
+        if (clientChunk == null || !Objects.equals(clientChunk.getPos(), chunkPos)) {
+            clientChunk = minecraft.level.getChunk(chunkPos.x(), chunkPos.z());
+        }
+        return clientChunk;
+    }
 
     @Unique
-    private void oldf3screen$renderCharts(DrawContext context) {
-        pieChart.setBottomMargin(10);
-
-        if (shouldRenderTickCharts()) {
-            int w    = context.getScaledWindowWidth();
-            int half = w / 2;
-            renderingChart.render(context, 0, renderingChart.getWidth(half));
-            if (tickNanosLog.getLength() > 0) {
-                int tw = tickChart.getWidth(half);
-                tickChart.render(context, w - tw, tw);
+    private void oldf3screen$drawText(GuiGraphicsExtractor graphics, List<String> lines, boolean left) {
+        int y = 2;
+        int lineHeight = font.lineHeight;
+        for (String line : lines) {
+            if (line == null) continue;
+            if (line.isEmpty()) {
+                y += lineHeight;
+                continue;
             }
-            pieChart.setBottomMargin(tickChart.getHeight());
+
+            int width = font.width(line);
+            int x = left ? 2 : graphics.guiWidth() - width - 2;
+            graphics.fill(x - 1, y - 1, x + width + 1, y + lineHeight - 1, 0x90505050);
+            graphics.text(font, line, x, y, 0xFFE0E0E0, false);
+            y += lineHeight;
+        }
+    }
+
+    @Unique
+    private void oldf3screen$extractCharts(GuiGraphicsExtractor graphics) {
+        profilerPieChart.setBottomOffset(10);
+
+        if (renderFpsCharts) {
+            int w = graphics.guiWidth();
+            int half = w / 2;
+            int fpsWidth = fpsChart.getWidth(half);
+            fpsChart.extractRenderState(graphics, 0, fpsWidth);
+
+            int tpsWidth = tpsChart.getWidth(half);
+            tpsChart.extractRenderState(graphics, w - tpsWidth, tpsWidth);
+            profilerPieChart.setBottomOffset(tpsChart.getFullHeight());
         }
 
-        if (shouldShowPacketSizeAndPingCharts() && client.getNetworkHandler() != null) {
-            int w    = context.getScaledWindowWidth();
+        if (renderNetworkCharts && minecraft.getConnection() != null) {
+            int w = graphics.guiWidth();
             int half = w / 2;
-            if (!client.isInSingleplayer()) {
-                packetSizeChart.render(context, 0, packetSizeChart.getWidth(half));
+            if (!minecraft.isLocalServer()) {
+                int bandwidthWidth = bandwidthChart.getWidth(half);
+                bandwidthChart.extractRenderState(graphics, 0, bandwidthWidth);
             }
-            int pw = pingChart.getWidth(half);
-            pingChart.render(context, w - pw, pw);
-            pieChart.setBottomMargin(pingChart.getHeight());
+            int pingWidth = pingChart.getWidth(half);
+            pingChart.extractRenderState(graphics, w - pingWidth, pingWidth);
+            profilerPieChart.setBottomOffset(pingChart.getFullHeight());
         }
 
-        pieChart.render(context);
+        if (renderProfilerChart) {
+            profilerPieChart.extractRenderState(graphics);
+        }
     }
 }
