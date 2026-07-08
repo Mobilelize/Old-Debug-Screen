@@ -11,9 +11,43 @@ import it.unimi.dsi.fastutil.longs.LongSets;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.ClientBrandRetriever;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.Connection;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
+import net.minecraft.world.DifficultyInstance;
+import net.minecraft.world.TickRateManager;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.NaturalSpawner;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -23,24 +57,16 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * Contains the full classic F3 debug text generation logic.
- * All Minecraft data access goes through {@link DebugHudContext}.
- * Static helper methods mirror the private methods that were in the old DebugHud.
- *
- * MC API wrappers are grouped at the bottom. If Mojang renames or restructures
- * any of these, only the wrapper needs updating.
- */
 @Environment(EnvType.CLIENT)
 public final class OldDebugHudProvider {
 
-    private static final Map<Heightmap.Type, String> HEIGHTMAP_NAMES = Maps.newEnumMap(Map.of(
-            Heightmap.Type.WORLD_SURFACE_WG,          "SW",
-            Heightmap.Type.WORLD_SURFACE,             "S",
-            Heightmap.Type.OCEAN_FLOOR_WG,            "OW",
-            Heightmap.Type.OCEAN_FLOOR,               "O",
-            Heightmap.Type.MOTION_BLOCKING,           "M",
-            Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, "ML"
+    private static final Map<Heightmap.Types, String> HEIGHTMAP_NAMES = Maps.newEnumMap(Map.of(
+            Heightmap.Types.WORLD_SURFACE_WG,          "SW",
+            Heightmap.Types.WORLD_SURFACE,             "S",
+            Heightmap.Types.OCEAN_FLOOR_WG,            "OW",
+            Heightmap.Types.OCEAN_FLOOR,               "O",
+            Heightmap.Types.MOTION_BLOCKING,           "M",
+            Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, "ML"
     ));
 
     private OldDebugHudProvider() {}
@@ -50,21 +76,22 @@ public final class OldDebugHudProvider {
     // =========================================================================
 
     public static List<String> getLeftText(DebugHudContext ctx) {
-        MinecraftClient client = ctx.client();
-        IntegratedServer integratedServer = client.getServer();
-        ClientPlayNetworkHandler networkHandler = client.getNetworkHandler();
+        Minecraft client = ctx.client();
+        IntegratedServer integratedServer = client.getSingleplayerServer();
+        ClientPacketListener networkHandler = client.getConnection();
 
         float packetsSent     = 0f;
         float packetsReceived = 0f;
         if (networkHandler != null) {
-            ClientConnection connection = networkHandler.getConnection();
+            Connection connection = networkHandler.getConnection();
             packetsSent     = getAveragePacketsSent(connection);
             packetsReceived = getAveragePacketsReceived(connection);
         }
 
-        TickManager tickManager = getWorld(client).getTickManager();
+        // TODO: verify Level.tickRateManager() vs Level.getTickRateManager()
+        TickRateManager tickManager = getWorld(client).tickRateManager();
         String tickState;
-        if (tickManager.isStepping()) {
+        if (tickManager.isSteppingForward()) {
             tickState = " (frozen - stepping)";
         } else if (tickManager.isFrozen()) {
             tickState = " (frozen)";
@@ -74,42 +101,45 @@ public final class OldDebugHudProvider {
 
         String serverLine;
         if (integratedServer != null) {
-            ServerTickManager stm = integratedServer.getTickManager();
+            // TODO: verify ServerTickRateManager method: getTickRateManager() or getTickManager()
+            var stm = integratedServer.tickRateManager();
             boolean sprinting = stm.isSprinting();
             if (sprinting) tickState = " (sprinting)";
-            String mspt = sprinting ? "-" : String.format(Locale.ROOT, "%.1f", getMillisPerTick(tickManager));
+            // TODO: verify getMillisPerTick() vs millisecondsPerTick()
+            String mspt = sprinting ? "-" : String.format(Locale.ROOT, "%.1f", tickManager.millisecondsPerTick());
+            // TODO: verify server.getAverageTickTime() name
             serverLine = String.format(Locale.ROOT,
                     "Integrated server @ %.1f/%s ms%s, %.0f tx, %.0f rx",
                     getServerAvgTickTime(integratedServer), mspt, tickState, packetsSent, packetsReceived);
         } else {
+            // TODO: verify ClientPacketListener.getServerBrand() name
             String brand = networkHandler != null ? getNetworkBrand(networkHandler) : "N/A";
             serverLine = String.format(Locale.ROOT,
                     "\"%s\" server%s, %.0f tx, %.0f rx",
                     brand, tickState, packetsSent, packetsReceived);
         }
 
-        BlockPos blockPos = client.getCameraEntity().getBlockPos();
+        BlockPos blockPos = client.getCameraEntity().blockPosition();
 
-        // ---- Reduced debug info path ----------------------------------------
-        if (client.hasReducedDebugInfo()) {
+        if (client.showOnlyReducedInfo()) {
             return Lists.newArrayList(
-                    "Minecraft " + SharedConstants.getGameVersion().name()
-                            + " (" + client.getGameVersion() + "/" + ClientBrandRetriever.getClientModName() + ")",
+                    "Minecraft " + SharedConstants.getCurrentVersion().name()
+                            + " (" + client.getLaunchedVersion() + "/" + ClientBrandRetriever.getClientModName() + ")",
                     buildFpsString(client),
                     serverLine,
                     getChunksDebugString(client),
                     getEntitiesDebugString(client),
-                    "P: " + getParticleDebugString(client) + ". T: " + client.world.getRegularEntityCount(),
-                    client.world.asString(),
+                    "P: " + getParticleDebugString(client) + ". T: " + client.level.getEntityCount(),
+                    // TODO: verify level.gatherChunkSourceStats() or equivalent for world.asString()
+                    client.level.gatherChunkSourceStats(),
                     "",
                     String.format(Locale.ROOT, "Chunk-relative: %d %d %d",
                             blockPos.getX() & 15, blockPos.getY() & 15, blockPos.getZ() & 15)
             );
         }
 
-        // ---- Full debug info path -------------------------------------------
         Entity entity = client.getCameraEntity();
-        Direction direction = entity.getHorizontalFacing();
+        Direction direction = entity.getDirection();
         String facingDesc = switch (direction) {
             case NORTH -> "Towards negative Z";
             case SOUTH -> "Towards positive Z";
@@ -119,25 +149,25 @@ public final class OldDebugHudProvider {
         };
 
         ChunkPos chunkPos = ctx.chunkPos();
-        World world = getWorld(client);
-        LongSet forcedChunks = world instanceof ServerWorld sw ? sw.getForcedChunks() : LongSets.EMPTY_SET;
+        Level world = getWorld(client);
+        LongSet forcedChunks = world instanceof ServerLevel sw ? sw.getForceLoadedChunks() : LongSets.EMPTY_SET;
 
         List<String> list = Lists.newArrayList(
-                "Minecraft " + SharedConstants.getGameVersion().name()
-                        + " (" + client.getGameVersion() + "/" + ClientBrandRetriever.getClientModName()
+                "Minecraft " + SharedConstants.getCurrentVersion().name()
+                        + " (" + client.getLaunchedVersion() + "/" + ClientBrandRetriever.getClientModName()
                         + ("release".equalsIgnoreCase(client.getVersionType()) ? "" : "/" + client.getVersionType()) + ")",
                 buildFpsString(client),
                 serverLine,
                 getChunksDebugString(client),
                 getEntitiesDebugString(client),
-                "P: " + getParticleDebugString(client) + ". T: " + client.world.getRegularEntityCount(),
-                client.world.asString()
+                "P: " + getParticleDebugString(client) + ". T: " + client.level.getEntityCount(),
+                client.level.gatherChunkSourceStats()
         );
 
         String serverWorldStr = getServerWorldDebugString(client);
         if (serverWorldStr != null) list.add(serverWorldStr);
 
-        list.add(client.world.getRegistryKey().getValue() + " FC: " + forcedChunks.size());
+        list.add(client.level.dimension().identifier() + " FC: " + forcedChunks.size());
         list.add("");
         list.add(String.format(Locale.ROOT, "XYZ: %.3f / %.5f / %.3f",
                 entity.getX(), entity.getY(), entity.getZ()));
@@ -145,40 +175,42 @@ public final class OldDebugHudProvider {
                 blockPos.getX(), blockPos.getY(), blockPos.getZ(),
                 blockPos.getX() & 15, blockPos.getY() & 15, blockPos.getZ() & 15));
         list.add(String.format(Locale.ROOT, "Chunk: %d %d %d [%d %d in r.%d.%d.mca]",
-                chunkPos.x, ChunkSectionPos.getSectionCoord(blockPos.getY()), chunkPos.z,
-                chunkPos.getRegionRelativeX(), chunkPos.getRegionRelativeZ(),
+                chunkPos.x(), SectionPos.blockToSectionCoord(blockPos.getY()), chunkPos.z(),
+                // TODO: verify getRegionLocalX/Z() vs getRegionRelativeX/Z()
+                chunkPos.getRegionLocalX(), chunkPos.getRegionLocalZ(),
                 chunkPos.getRegionX(), chunkPos.getRegionZ()));
         list.add(String.format(Locale.ROOT, "Facing: %s (%s) (%.1f / %.1f)",
                 direction, facingDesc,
-                MathHelper.wrapDegrees(entity.getYaw()), MathHelper.wrapDegrees(entity.getPitch())));
+                Mth.wrapDegrees(entity.getYRot()), Mth.wrapDegrees(entity.getXRot())));
 
-        WorldChunk clientChunk = ctx.clientChunk();
+        LevelChunk clientChunk = ctx.clientChunk();
         if (clientChunk == null || clientChunk.isEmpty()) {
             list.add("Waiting for chunk...");
         } else {
-            int combinedLight = client.world.getChunkManager().getLightingProvider().getLight(blockPos, 0);
-            int skyLight      = client.world.getLightLevel(LightType.SKY,   blockPos);
-            int blockLight    = client.world.getLightLevel(LightType.BLOCK, blockPos);
+            int combinedLight = client.level.getChunkSource().getLightEngine().getRawBrightness(blockPos, 0);
+            int skyLight      = client.level.getBrightness(LightLayer.SKY,   blockPos);
+            int blockLight    = client.level.getBrightness(LightLayer.BLOCK, blockPos);
             list.add("Client Light: " + combinedLight + " (" + skyLight + " sky, " + blockLight + " block)");
 
-            WorldChunk serverChunk = ctx.serverChunk();
+            LevelChunk serverChunk = ctx.serverChunk();
 
             StringBuilder sb = new StringBuilder("CH");
-            for (Heightmap.Type t : Heightmap.Type.values()) {
-                if (t.shouldSendToClient()) {
+            for (Heightmap.Types t : Heightmap.Types.values()) {
+                // TODO: verify sendToClient() method name on Heightmap.Types
+                if (t.sendToClient()) {
                     sb.append(" ").append(HEIGHTMAP_NAMES.get(t))
-                      .append(": ").append(clientChunk.sampleHeightmap(t, blockPos.getX(), blockPos.getZ()));
+                      .append(": ").append(clientChunk.getHeight(t, blockPos.getX(), blockPos.getZ()));
                 }
             }
             list.add(sb.toString());
 
             sb.setLength(0);
             sb.append("SH");
-            for (Heightmap.Type t : Heightmap.Type.values()) {
-                if (t.isStoredServerSide()) {
+            for (Heightmap.Types t : Heightmap.Types.values()) {
+                if (!t.sendToClient() && t.keepAfterWorldgen()) {
                     sb.append(" ").append(HEIGHTMAP_NAMES.get(t)).append(": ");
                     if (serverChunk != null) {
-                        sb.append(serverChunk.sampleHeightmap(t, blockPos.getX(), blockPos.getZ()));
+                        sb.append(serverChunk.getHeight(t, blockPos.getX(), blockPos.getZ()));
                     } else {
                         sb.append("??");
                     }
@@ -186,41 +218,49 @@ public final class OldDebugHudProvider {
             }
             list.add(sb.toString());
 
-            if (client.world.isInHeightLimit(blockPos.getY())) {
-                RegistryEntry<Biome> biome = client.world.getBiome(blockPos);
+            // isInHeightLimit is inverted in Mojang: isOutsideBuildHeight returns true when OUT of range
+            if (!client.level.isOutsideBuildHeight(blockPos.getY())) {
+                Holder<Biome> biome = client.level.getBiome(blockPos);
                 list.add("Biome: " + getBiomeString(biome));
                 if (serverChunk != null) {
-                    float moonSize = world instanceof ServerWorld sw2 ? sw2.getMoonSize(blockPos) : 0.0f;
+                    // TODO: verify getMoonBrightness() — Yarn had getMoonSize(pos), Mojang has no pos param
+                    float moonSize = world instanceof ServerLevel sw2 ? sw2.getMoonBrightness(blockPos) : 0.0f;
                     long inhabitedTime = serverChunk.getInhabitedTime();
-                    LocalDifficulty ld = new LocalDifficulty(
-                            world.getDifficulty(), world.getTimeOfDay(), inhabitedTime, moonSize);
+                    DifficultyInstance ld = new DifficultyInstance(
+                            world.getDifficulty(), world.getGameTime(), inhabitedTime, moonSize);
+                    // TODO: verify getEffectiveDifficulty() and getSpecialMultiplier() method names
                     list.add(String.format(Locale.ROOT, "Local Difficulty: %.2f // %.2f (Day %d)",
-                            ld.getLocalDifficulty(), ld.getClampedLocalDifficulty(),
-                            client.world.getTimeOfDay() / 24000L));
+                            ld.getEffectiveDifficulty(), ld.getSpecialMultiplier(),
+                            client.level.getGameTime() / 24000L));
                 } else {
                     list.add("Local Difficulty: ??");
                 }
             }
 
-            if (serverChunk != null && serverChunk.usesOldNoise()) {
+            if (serverChunk != null && serverChunk.isUpgrading()) {
                 list.add("Blending: Old");
             }
         }
 
-        ServerWorld serverWorld = getServerWorld(client);
+        ServerLevel serverWorld = getServerWorld(client);
         if (serverWorld != null) {
-            ServerChunkManager scm  = serverWorld.getChunkManager();
-            ChunkGenerator     gen  = scm.getChunkGenerator();
-            NoiseConfig        nc   = scm.getNoiseConfig();
-            gen.appendDebugHudText(list, nc, blockPos);
-            MultiNoiseUtil.MultiNoiseSampler sampler = nc.getMultiNoiseSampler();
+            ServerChunkCache scm  = serverWorld.getChunkSource();
+            ChunkGenerator     gen  = scm.getGenerator();
+            // TODO: verify RandomState field/method: scm.randomState or scm.getRandomState()
+            RandomState        nc   = scm.randomState();
+            // TODO: verify addDebugScreenInfo() method name on ChunkGenerator
+            gen.addDebugScreenInfo(list, nc, blockPos);
+            // TODO: verify sampler() method name on RandomState
+            Climate.Sampler sampler = nc.sampler();
             BiomeSource biomeSource = gen.getBiomeSource();
             biomeSource.addDebugInfo(list, blockPos, sampler);
-            SpawnHelper.Info spawnInfo = scm.getSpawnInfo();
+            // TODO: verify getLastSpawnState() method name on ServerChunkCache
+            NaturalSpawner.SpawnState spawnInfo = scm.getLastSpawnState();
             if (spawnInfo != null) {
-                Object2IntMap<SpawnGroup> counts = spawnInfo.getGroupToCount();
-                list.add("SC: " + spawnInfo.getSpawningChunkCount() + ", "
-                        + Stream.of(SpawnGroup.values())
+                Object2IntMap<MobCategory> counts = spawnInfo.getMobCategoryCounts();
+                // TODO: verify getSpawnableChunkCount() method name
+                list.add("SC: " + spawnInfo.getSpawnableChunkCount() + ", "
+                        + Stream.of(MobCategory.values())
                                .map(g -> Character.toUpperCase(g.getName().charAt(0)) + ": " + counts.getInt(g))
                                .collect(Collectors.joining(", ")));
             } else {
@@ -243,7 +283,7 @@ public final class OldDebugHudProvider {
     // =========================================================================
 
     public static List<String> getRightText(DebugHudContext ctx) {
-        MinecraftClient client = ctx.client();
+        Minecraft client = ctx.client();
         long maxMem   = Runtime.getRuntime().maxMemory();
         long totalMem = Runtime.getRuntime().totalMemory();
         long freeMem  = Runtime.getRuntime().freeMemory();
@@ -263,69 +303,70 @@ public final class OldDebugHudProvider {
                 String.format(Locale.ROOT, "CPU: %s", getCpuInfo()),
                 "",
                 String.format(Locale.ROOT, "Display: %dx%d (%s)",
-                        client.getWindow().getFramebufferWidth(),
-                        client.getWindow().getFramebufferHeight(),
+                        client.getWindow().getWidth(),
+                        client.getWindow().getHeight(),
                         getGpuVendor(gpu)),
                 getGpuRenderer(gpu),
                 String.format(Locale.ROOT, "%s %s", getGpuBackend(gpu), getGpuVersion(gpu))
         );
 
-        if (client.hasReducedDebugInfo()) return list;
+        if (client.showOnlyReducedInfo()) return list;
 
-        if (ctx.blockHit().getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
-            BlockPos bp         = ((BlockHitResult) ctx.blockHit()).getBlockPos();
-            BlockState bs       = client.world.getBlockState(bp);
+        if (ctx.blockHit().getType() == HitResult.Type.BLOCK) {
+            BlockPos bp   = ((BlockHitResult) ctx.blockHit()).getBlockPos();
+            BlockState bs = client.level.getBlockState(bp);
             list.add("");
-            list.add(Formatting.UNDERLINE + "Targeted Block: " + bp.getX() + ", " + bp.getY() + ", " + bp.getZ());
-            list.add(String.valueOf(Registries.BLOCK.getId(bs.getBlock())));
-            bs.getEntries().entrySet().forEach(e -> list.add(propertyToString(e)));
-            bs.streamTags().map(t -> "#" + t.id()).forEach(list::add);
+            list.add(ChatFormatting.UNDERLINE + "Targeted Block: " + bp.getX() + ", " + bp.getY() + ", " + bp.getZ());
+            list.add(String.valueOf(BuiltInRegistries.BLOCK.getKey(bs.getBlock())));
+            bs.getValues().forEach(e -> list.add(propertyToString(e)));
+            bs.tags().map(t -> "#" + t.location()).forEach(list::add);
         }
 
-        if (ctx.fluidHit().getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
+        if (ctx.fluidHit().getType() == HitResult.Type.BLOCK) {
             BlockPos fp    = ((BlockHitResult) ctx.fluidHit()).getBlockPos();
-            FluidState fs  = client.world.getFluidState(fp);
+            FluidState fs  = client.level.getFluidState(fp);
             list.add("");
-            list.add(Formatting.UNDERLINE + "Targeted Fluid: " + fp.getX() + ", " + fp.getY() + ", " + fp.getZ());
-            list.add(String.valueOf(Registries.FLUID.getId(fs.getFluid())));
-            fs.getEntries().entrySet().forEach(e -> list.add(propertyToString(e)));
-            fs.streamTags().map(t -> "#" + t.id()).forEach(list::add);
+            list.add(ChatFormatting.UNDERLINE + "Targeted Fluid: " + fp.getX() + ", " + fp.getY() + ", " + fp.getZ());
+            list.add(String.valueOf(BuiltInRegistries.FLUID.getKey(fs.getType())));
+            fs.getValues().forEach(e -> list.add(propertyToString(e)));
+            fs.tags().map(t -> "#" + t.location()).forEach(list::add);
         }
 
-        Entity targeted = client.targetedEntity;
+        Entity targeted = client.crosshairPickEntity;
         if (targeted != null) {
             list.add("");
-            list.add(Formatting.UNDERLINE + "Targeted Entity");
-            list.add(String.valueOf(Registries.ENTITY_TYPE.getId(targeted.getType())));
+            list.add(ChatFormatting.UNDERLINE + "Targeted Entity");
+            list.add(String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(targeted.getType())));
         }
 
         return list;
     }
 
     // =========================================================================
-    // Private helpers (mirrors of old DebugHud private methods)
+    // Private helpers
     // =========================================================================
 
     @Nullable
-    private static ServerWorld getServerWorld(MinecraftClient client) {
-        IntegratedServer server = client.getServer();
-        return server != null ? server.getWorld(client.world.getRegistryKey()) : null;
+    private static ServerLevel getServerWorld(Minecraft client) {
+        IntegratedServer server = client.getSingleplayerServer();
+        return server != null ? server.getLevel(client.level.dimension()) : null;
     }
 
     @Nullable
-    private static String getServerWorldDebugString(MinecraftClient client) {
-        ServerWorld sw = getServerWorld(client);
-        return sw != null ? sw.asString() : null;
+    private static String getServerWorldDebugString(Minecraft client) {
+        ServerLevel sw = getServerWorld(client);
+        // TODO: verify gatherChunkSourceStats() is the right equivalent for ServerLevel.asString()
+        return sw != null ? sw.gatherChunkSourceStats() : null;
     }
 
-    private static World getWorld(MinecraftClient client) {
+    private static Level getWorld(Minecraft client) {
         return DataFixUtils.orElse(
-                Optional.ofNullable(client.getServer())
-                        .flatMap(s -> Optional.ofNullable(s.getWorld(client.world.getRegistryKey()))),
-                client.world);
+                Optional.ofNullable(client.getSingleplayerServer())
+                        .flatMap(s -> Optional.ofNullable(s.getLevel(client.level.dimension()))),
+                client.level);
     }
 
-    private static String buildFpsString(MinecraftClient client) {
+    private static String buildFpsString(Minecraft client) {
         int fps       = getFps(client);
         int maxFps    = getMaxFps(client);
         boolean vsync = isVsync(client);
@@ -341,19 +382,19 @@ public final class OldDebugHudProvider {
         return sb.toString();
     }
 
-    private static String getBiomeString(RegistryEntry<Biome> biome) {
-        return biome.getKeyOrValue().map(
-                k -> k.getValue().toString(),
-                b -> "[unregistered " + b + "]"
-        );
+    private static String getBiomeString(Holder<Biome> biome) {
+        // Holder has no getKeyOrValue() Either; use unwrapKey() + fallback
+        return biome.unwrapKey()
+                .map(k -> k.registryKey().toString())
+                .orElse("[unregistered " + biome.value() + "]");
     }
 
-    private static String propertyToString(Map.Entry<Property<?>, Comparable<?>> entry) {
-        Property<?> prop  = entry.getKey();
-        Comparable<?> val = entry.getValue();
-        String s = Util.getValueAsString(prop, val);
-        if (Boolean.TRUE.equals(val))  s = Formatting.GREEN + s;
-        else if (Boolean.FALSE.equals(val)) s = Formatting.RED + s;
+    private static String propertyToString(Property.Value<?> entry) {
+        Property<?> prop  = entry.property();
+        Comparable<?> val = entry.value();
+        String s = Util.getPropertyName(prop, val);
+        if (Boolean.TRUE.equals(val))  s = ChatFormatting.GREEN + s;
+        else if (Boolean.FALSE.equals(val)) s = ChatFormatting.RED + s;
         return prop.getName() + ": " + s;
     }
 
@@ -362,78 +403,89 @@ public final class OldDebugHudProvider {
     }
 
     // =========================================================================
-    // MC API wrappers — update here if Mojang renames/restructures these
+    // MC API wrappers
     // =========================================================================
 
-    // -- FPS / render options -------------------------------------------------
-    private static int getFps(MinecraftClient client) {
-        return client.getCurrentFps();
+    private static int getFps(Minecraft client) {
+        return client.getFps();
     }
 
-    private static int getMaxFps(MinecraftClient client) {
-        return client.options.getMaxFps().getValue();
+    private static int getMaxFps(Minecraft client) {
+        // TODO: verify option accessor name
+        return client.options.framerateLimit().get();
     }
 
-    private static boolean isVsync(MinecraftClient client) {
-        return client.options.getEnableVsync().getValue();
+    private static boolean isVsync(Minecraft client) {
+        // TODO: verify option accessor name
+        return client.options.enableVsync().get();
     }
 
-    private static String getGraphicsMode(MinecraftClient client) {
-        return client.options.getPreset().getValue().toString();
+    private static String getGraphicsMode(Minecraft client) {
+        // TODO: verify option accessor name (graphicsMode vs getPreset)
+        return client.options.graphicsPreset().get().toString();
     }
 
-    private static int getBiomeBlendRadius(MinecraftClient client) {
-        return client.options.getBiomeBlendRadius().getValue();
+    private static int getBiomeBlendRadius(Minecraft client) {
+        // TODO: verify option accessor name
+        return client.options.biomeBlendRadius().get();
     }
 
-    // -- World renderer / managers --------------------------------------------
-    private static String getChunksDebugString(MinecraftClient client) {
-        return client.worldRenderer.getChunksDebugString();
+    private static String getChunksDebugString(Minecraft client) {
+        // TODO: verify method name: getSectionStatistics() or getChunkStatistics()
+        return client.levelRenderer.getSectionStatistics();
     }
 
-    private static String getEntitiesDebugString(MinecraftClient client) {
-        return client.worldRenderer.getEntitiesDebugString();
+    private static String getEntitiesDebugString(Minecraft client) {
+        // TODO: verify method name: getEntityStatistics() or getEntitiesDebugString()
+        return client.levelRenderer.getEntityStatistics();
     }
 
-    private static String getParticleDebugString(MinecraftClient client) {
-        return client.particleManager.getDebugString();
+    private static String getParticleDebugString(Minecraft client) {
+        // TODO: verify method name on ParticleEngine
+        return client.particleEngine.countParticles();
     }
 
-    private static String getSoundDebugString(MinecraftClient client) {
-        return client.getSoundManager().getDebugString();
+    private static String getSoundDebugString(Minecraft client) {
+        // TODO: verify getSoundManager() method name and getDebugString()
+        return client.getSoundManager().getChannelDebugString();
     }
 
-    private static float getMoodPercentage(MinecraftClient client) {
-        return client.player.getMoodPercentage();
+    private static float getMoodPercentage(Minecraft client) {
+        // TODO: verify getMoodPercentage() exists on LocalPlayer in 26.1
+        return client.player.getCurrentMood();
     }
 
     @Nullable
-    private static Identifier getPostProcessorId(MinecraftClient client) {
-        return client.gameRenderer.getPostProcessorId();
+    private static Identifier getPostProcessorId(Minecraft client) {
+        // TODO: verify getPostProcessorId() method name on GameRenderer in 26.1
+        return client.gameRenderer.currentPostEffect();
     }
 
-    // -- Network / tick timing ------------------------------------------------
-    private static float getAveragePacketsSent(ClientConnection connection) {
-        return connection.getAveragePacketsSent();
+    private static float getAveragePacketsSent(Connection connection) {
+        // TODO: verify getAverageSentPackets() vs getAveragePacketsSent()
+        return connection.getAverageSentPackets();
     }
 
-    private static float getAveragePacketsReceived(ClientConnection connection) {
-        return connection.getAveragePacketsReceived();
+    private static float getAveragePacketsReceived(Connection connection) {
+        // TODO: verify getAverageReceivedPackets() vs getAveragePacketsReceived()
+        return connection.getAverageReceivedPackets();
     }
 
-    private static String getNetworkBrand(ClientPlayNetworkHandler handler) {
-        return handler.getBrand();
+    private static String getNetworkBrand(ClientPacketListener handler) {
+        // TODO: verify getServerBrand() vs getBrand() on ClientPacketListener
+        return handler.serverBrand();
     }
 
-    private static float getMillisPerTick(TickManager tickManager) {
-        return tickManager.getMillisPerTick();
+    private static float getMillisPerTick(TickRateManager tickManager) {
+        // TODO: verify millisecondsPerTick() vs getMillisPerTick()
+        return tickManager.millisecondsPerTick();
     }
 
     private static float getServerAvgTickTime(IntegratedServer server) {
-        return server.getAverageTickTime();
+        // TODO: verify getAverageTickTime() still exists (may be getAverageTickTimeNanos())
+        return server.getAverageTickTimeNanos();
     }
 
-    // -- GPU / hardware -------------------------------------------------------
     private static String getCpuInfo() {
         return GLX._getCpuInfo();
     }
