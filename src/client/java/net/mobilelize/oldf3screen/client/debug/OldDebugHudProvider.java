@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
@@ -74,7 +75,7 @@ public final class OldDebugHudProvider {
                     cp.getRegionLocalX(), cp.getRegionLocalZ(), cp.getRegionX(), cp.getRegionZ()));
         }
         lines.add(String.format(Locale.ROOT, "Facing: %s (%s) (%.1f / %.1f)",
-                direction.getName(), facingDescription(direction), entity.getYRot(), entity.getXRot()));
+                direction.getName(), facingDescription(direction), Mth.wrapDegrees(entity.getYRot()), entity.getXRot()));
 
         LevelChunk chunk = ctx.clientChunk();
         if (chunk == null || chunk.isEmpty()) {
