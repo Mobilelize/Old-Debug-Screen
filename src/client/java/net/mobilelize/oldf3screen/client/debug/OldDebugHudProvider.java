@@ -13,6 +13,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
+import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
@@ -88,7 +89,16 @@ public final class OldDebugHudProvider {
                     .map(key -> key.identifier().toString()).orElse("[unregistered]"));
         }
 
-        lines.add("Local Difficulty: ??");
+        long gameTime = client.level.getLevelData().getGameTime();
+        DifficultyInstance difficulty = new DifficultyInstance(
+                client.level.getLevelData().getDifficulty(), gameTime, chunk != null ? chunk.getInhabitedTime() : 0L, 0.0F);
+        lines.add(String.format(Locale.ROOT, "Local Difficulty: %.2f // %.2f (Day %d)",
+                difficulty.getEffectiveDifficulty(), difficulty.getSpecialMultiplier(), gameTime / 24000L));
+        if (ctx.blockHit().getType() == HitResult.Type.BLOCK) {
+            BlockPos hitPos = ((BlockHitResult) ctx.blockHit()).getBlockPos();
+            lines.add(String.format(Locale.ROOT, "Looking at block: %d %d %d",
+                    hitPos.getX(), hitPos.getY(), hitPos.getZ()));
+        }
         lines.add("Sounds: " + safe(client.getSoundManager().getChannelDebugString()));
         return lines;
     }
